@@ -15,11 +15,15 @@ if ( !defined( 'MEDIAWIKI' ) ) {
     exit;
 }
 
-// This should be the last entry
-error_reporting( -1 );
-ini_set( 'display_errors', 1 );
-
 require_once("$IP/SiteSpecificSettings.php");
+
+// Report every PHP error, notice and deprecation, but print them into pages
+// (and show exception details) only where the site config sets show_errors;
+// elsewhere they go to the php-fpm log.
+error_reporting( -1 );
+ini_set( 'log_errors', 1 );
+ini_set( 'display_errors', $rwShowErrors ? 1 : 0 );
+$wgShowExceptionDetails = $rwShowErrors;
 
 ## Uncomment this to disable output compression
 # $wgDisableOutputCompression = true;
@@ -132,7 +136,6 @@ $wgCapitalLinks = true;
 $wgAllowDisplayTitle = true;
 $wgRestrictDisplayTitle = false;
 
-$wgShowExceptionDetails = true;
 $wgEmailConfirmToEdit = true;
 
 # Custom namespaces
