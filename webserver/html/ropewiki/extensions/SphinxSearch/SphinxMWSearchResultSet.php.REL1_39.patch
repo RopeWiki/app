@@ -1,6 +1,17 @@
---- SphinxMWSearchResultSet.php.orig	2026-03-07 15:07:28.158340708 -0800
-+++ SphinxMWSearchResultSet.php	2026-03-07 15:17:46.057061201 -0800
-@@ -58,7 +58,7 @@
+--- SphinxMWSearchResultSet.php.orig
++++ SphinxMWSearchResultSet.php
+@@ -26,6 +26,10 @@
+ 	public $db;
+ 	/** @var int */
+ 	public $total_hits = 0;
++	/** @var stdClass[] page rows of the matches, in Sphinx order */
++	public $mResultSet = [];
++	/** @var string[] search terms, used for highlighting */
++	public $mTerms = [];
+ 
+ 	/**
+ 	 * @param array $resultSet
+@@ -58,7 +62,7 @@
  		$this->mTerms = preg_split(
  			"/$wgSearchHighlightBoundaries+/ui",
  			$terms,
@@ -9,9 +20,9 @@
  			PREG_SPLIT_NO_EMPTY
  		);
  	}
-@@ -239,6 +239,19 @@
+@@ -239,6 +243,19 @@
  	}
-
+ 
  	/**
 +	 * Extract all the results in the result set as array.
 +	 * Implements the modern MediaWiki search API (MW 1.32+) to avoid deprecated rewind() calls.
