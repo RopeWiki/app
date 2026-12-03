@@ -19,7 +19,7 @@ require_once("$IP/SiteSpecificSettings.php");
 
 // Report every PHP error, notice and deprecation, but print them into pages
 // (and show exception details) only where the site config sets show_errors;
-// elsewhere they go to the php-fpm log.
+// elsewhere they are only logged.
 error_reporting( -1 );
 ini_set( 'log_errors', 1 );
 ini_set( 'display_errors', $rwShowErrors ? 1 : 0 );
