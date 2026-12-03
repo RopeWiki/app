@@ -179,8 +179,13 @@ RUN cd /rw/extensions/SphinxSearch && mv -f sphinx.conf /etc/sphinxsearch/sphinx
 RUN cd /rw/extensions/SphinxSearch && patch -l < SphinxMWSearch.$MW_REL_BRANCH.patch
 
 # Apply SphinxSearch patch for PHP 8.1+ and MediaWiki 1.32+ compatibility
-# (fixes preg_split() null parameter deprecation and implements extractResults() to avoid deprecated rewind() calls)
+# (fixes preg_split() null parameter deprecation, declares the $mResultSet and $mTerms properties
+# that PHP 8.2 deprecates creating dynamically, and implements extractResults() to avoid deprecated rewind() calls)
 RUN cd /rw/extensions/SphinxSearch && patch -l -p0 < SphinxMWSearchResultSet.php.$MW_REL_BRANCH.patch
+
+# Apply patch to the Sphinx PHP API (neutron/sphinxsearch-api 2.0.8.1, unmaintained) for PHP 8.2+
+# (declares the $_path and $_socket properties that PHP 8.2 deprecates creating dynamically)
+RUN cd /rw/extensions/SphinxSearch/vendor/neutron/sphinxsearch-api && patch -l -p0 < /rw/extensions/SphinxSearch/sphinxapi.php.patch
 
 # Apply Arrays patch to suppress warning notice.
 RUN cd /rw/extensions/Arrays && patch -l < ExtArrays.php.$MW_REL_BRANCH.patch
