@@ -1,0 +1,11 @@
+--- sphinxapi.php.orig
++++ sphinxapi.php
+@@ -387,6 +387,8 @@
+ {
+ 	var $_host;			///< searchd host (default is "localhost")
+ 	var $_port;			///< searchd port (default is 9312)
++	var $_path;			///< searchd UNIX-domain socket path (default is false, use host and port)
++	var $_socket;		///< persistent connection socket (default is false, not connected)
+ 	var $_offset;		///< how many records to seek from result-set start (default is 0)
+ 	var $_limit;		///< how many records to return from result-set starting at offset (default is 20)
+ 	var $_mode;			///< query matching mode (default is SPH_MATCH_ALL)
