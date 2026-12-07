@@ -51,6 +51,9 @@ class SiteConfig(object):
   _db_password: str
   _root_db_password: str
 
+  # Print PHP errors and exception details into pages; only for dev sites
+  show_errors: bool = False
+
   @property
   def db_container(self) -> str:
     return '{}-{}-1'.format(self.name, self.db_service)
@@ -234,7 +237,8 @@ def make_docker_compose_script(cmd: str, site_config: SiteConfig) -> Tuple[str, 
     '{cmd}IMAGES_FOLDER={images_folder}',
     '{cmd}PROXY_CONFIG_FOLDER={proxy_config_folder}',
     '{cmd}CODEBASE_VERSION="{codebase_version}"',
-    '{cmd}RW_ROBOTS="{robots}"']).format(
+    '{cmd}RW_ROBOTS="{robots}"',
+    '{cmd}RW_SHOW_ERRORS={show_errors}']).format(
     cmd=make_var_cmd,
     root_db_password=site_config.root_db_password,
     db_password=site_config.db_password,
@@ -244,7 +248,8 @@ def make_docker_compose_script(cmd: str, site_config: SiteConfig) -> Tuple[str, 
     images_folder=site_config.images_folder,
     proxy_config_folder=site_config.proxy_config_folder,
     codebase_version=get_codebase_version(),
-    robots=site_config.robots)
+    robots=site_config.robots,
+    show_errors=str(site_config.show_errors).lower())
   return variable_declarations, docker_compose_command
 
 def run_docker_compose(cmd: str, site_config: SiteConfig, capture_result=False) -> str:

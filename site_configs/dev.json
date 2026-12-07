@@ -5,5 +5,6 @@
   "sql_backup_folder": "/rw/mount/sqlbackup",
   "images_folder": "/rw/mount/images",
   "proxy_config_folder": "/rw/mount/proxy_config",
-  "robots": "robots_dev.txt"
+  "robots": "robots_dev.txt",
+  "show_errors": true
 }
