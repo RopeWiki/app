@@ -230,6 +230,7 @@ ENV WG_PROTOCOL=http
 ENV WG_SECRET_KEY=04f44118ad1899762bc60ed90d778aa72f92e9dc0d298c8f327755e503ceb84a
 ENV WG_UPGRADE_KEY=1ce9e4e2a0a3bf63
 ENV RW_ROBOTS=robots_dev.txt
+ENV RW_SHOW_ERRORS=false
 
 ARG codebaseversion=When this image was built with Docker, <pre>codebaseversion</pre> Docker arg was not specified.
 RUN echo "<html><body>${codebaseversion}</body></html>" > /rw/codebase_version.html
