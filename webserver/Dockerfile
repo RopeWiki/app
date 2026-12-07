@@ -179,8 +179,13 @@ RUN cd /rw/extensions/SphinxSearch && mv -f sphinx.conf /etc/sphinxsearch/sphinx
 RUN cd /rw/extensions/SphinxSearch && patch -l < SphinxMWSearch.$MW_REL_BRANCH.patch
 
 # Apply SphinxSearch patch for PHP 8.1+ and MediaWiki 1.32+ compatibility
-# (fixes preg_split() null parameter deprecation and implements extractResults() to avoid deprecated rewind() calls)
+# (fixes preg_split() null parameter deprecation, declares the $mResultSet and $mTerms properties
+# that PHP 8.2 deprecates creating dynamically, and implements extractResults() to avoid deprecated rewind() calls)
 RUN cd /rw/extensions/SphinxSearch && patch -l -p0 < SphinxMWSearchResultSet.php.$MW_REL_BRANCH.patch
+
+# Apply patch to the Sphinx PHP API (neutron/sphinxsearch-api 2.0.8.1, unmaintained) for PHP 8.2+
+# (declares the $_path and $_socket properties that PHP 8.2 deprecates creating dynamically)
+RUN cd /rw/extensions/SphinxSearch/vendor/neutron/sphinxsearch-api && patch -l -p0 < /rw/extensions/SphinxSearch/sphinxapi.php.patch
 
 # Apply Arrays patch to suppress warning notice.
 RUN cd /rw/extensions/Arrays && patch -l < ExtArrays.php.$MW_REL_BRANCH.patch
@@ -225,6 +230,7 @@ ENV WG_PROTOCOL=http
 ENV WG_SECRET_KEY=04f44118ad1899762bc60ed90d778aa72f92e9dc0d298c8f327755e503ceb84a
 ENV WG_UPGRADE_KEY=1ce9e4e2a0a3bf63
 ENV RW_ROBOTS=robots_dev.txt
+ENV RW_SHOW_ERRORS=false
 
 ARG codebaseversion=When this image was built with Docker, <pre>codebaseversion</pre> Docker arg was not specified.
 RUN echo "<html><body>${codebaseversion}</body></html>" > /rw/codebase_version.html
