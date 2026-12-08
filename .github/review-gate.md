@@ -35,6 +35,7 @@ access token, repository secret, or external scheduler is needed.
   reviewers and authors still judge its substance.
 - The latest activity includes PR creation, comments, submitted reviews, edits,
   pushes, and timeline metadata events such as labels and review requests.
+  Verified master synchronization merges are the exception described below.
   Activity from bots counts too. CI/check/status updates do not count.
   Seven days means 168 elapsed hours, including across daylight saving changes.
 - A neutral **Review gate activity #N** check records authenticated event actors
@@ -46,6 +47,54 @@ access token, repository secret, or external scheduler is needed.
   GitHub's one-second timestamp precision are treated conservatively.
 - Commit statuses are shared by all PRs with the same head SHA. If several open
   PRs to `master` share a head, all must qualify before that SHA passes.
+
+## Master synchronization exception
+
+A merge that only brings trusted master changes into the PR branch can preserve
+the existing seven-day clock and most recent meaningful participant. The
+evaluator requires a saved, unambiguous activity observation on the previous
+head; it never derives the clock or pusher identity from commit metadata.
+
+For a current authenticated `pull_request_target: synchronize` event:
+
+1. The event's previous head must be the new merge's first parent. Additional
+   commits in the same push, rebases, rewritten history, and octopus merges
+   conservatively restart the wait.
+2. The second parent must be an ancestor of the trusted master snapshot.
+3. A clean merge must have exactly the tree Git computes for those parents.
+4. For conflicted merges, every conflict must be insertion-only relative to the
+   common ancestor. Both sides' complete added blocks must be retained, in either
+   order at each insertion point, preserving shared ancestor text and common
+   added prefixes/suffixes once. Whitespace and line endings are compared exactly.
+   Every byte outside the conflicts, every other file, and all file modes must
+   match the automatic merge result. Deletions, replacements, renaming conflicts,
+   symlink conflicts, binary conflicts, literal conflict markers, oversized
+   conflict files (over 1 MiB), and ambiguous cases restart the wait.
+
+For example, concurrent insertions producing `A+B` and `A+C` may resolve to
+`A+B+C` or `A+C+B`. Keeping only one addition, editing either addition, or
+adding other content restarts the wait. Nonconflicting changes elsewhere in the
+same file can still be merged automatically.
+
+The neutral activity check on the new head carries forward the prior activity
+timestamp and actor. Consecutive observed synchronization merges can carry the
+same clock forward. They neither answer reviewer comments nor make the PR author
+the last meaningful participant. An already passing gate can remain passing;
+an elapsed but still pending gate is promoted only by the daily/manual evaluation.
+Later comments, reviews, metadata edits, or substantive pushes follow the normal
+activity rules.
+
+Git inspection uses an isolated bare repository with a fixed public RopeWiki/app
+origin, no credentials, no inherited Git configuration, and disabled hooks.
+PR Git objects are fetched for inspection but never checked out or executed;
+no PR dependencies, filters, custom merge drivers, or artifacts are run.
+Unavailable Git data or a failed merge inspection makes the push an ordinary
+resetting event. Missing historical event attribution remains pending until a
+new attributable event, such as an author comment. Exemptions cannot be
+reconstructed retroactively from commit dates.
+
+This verifies the mechanical combination of existing changes. Required CI
+must still pass on the resulting head.
 
 ## Triggers and operation
 
