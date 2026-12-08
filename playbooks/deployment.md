@@ -44,7 +44,7 @@ For each deployment of RopeWiki there are a number of settings which are defined
 
 The name of the file will be used as part of the naming scheme of the containers, e.g. `dev` will become `dev-ropewiki_webserver-1`, and also provided as a parameter to the `deploy_tool.py` command later on.
 
-Copy or modify an existing config, e.g. [dev.json](site_configs/dev.json) and modify it to suit your needs.
+Copy or modify an existing config, e.g. [dev.json](../site_configs/dev.json) and modify it to suit your needs.
 
 A standard location to keep all the external RopeWiki data is helpful (logs, images, etc), and `./rw/mount` will be assumed as this path for the rest of the instructions.
 
@@ -59,7 +59,7 @@ A standard location to keep all the external RopeWiki data is helpful (logs, ima
 
 ### Transfer site data
 
-To restore the production site, you will require access to the backups, [documented here](https://github.com/RopeWiki/app/wiki/Backups), which can be arranged by an existing admin for you.
+To restore the production site, you will require access to the backups, [documented here](backups.md), which can be arranged by an existing admin for you.
 
 #### Database restore
 The database can be automatically restored from a compressed `.sql` file.
@@ -69,7 +69,7 @@ The database can be automatically restored from a compressed `.sql` file.
 FILE=$(ssh backupreader@app.ropewiki.com -p 22001 ls backups | grep all-backup | sort | tail -n 1)
 
 # Copy it locally
-rsync -avz -e "ssh -p 22001" backupreader@app.ropewiki.com:backups/$FILE ./rw/mount/sql_backup_folder
+rsync -avz -e "ssh -p 22001" backupreader@app.ropewiki.com:backups/$FILE ./rw/mount/sqlbackup
 ```
 
 #### Images restore
@@ -81,34 +81,36 @@ rsync -avz --exclude='BALLAST_DELETE_IF_OUT_OF_SPACE' -e "ssh -p 22001" backupre
 ---
 
 ### Mandatory Secrets
-There are four environment values which need to be set for the RopeWiki deployment system to work.
 
-It's helpful to create a small password script (e.g. `~/rw_passwords.sh`) to save them. They should not be checked into the repo.
+Deployment credentials are loaded from `site_configs/secrets/<SITE_NAME>.json`, where `SITE_NAME` is the name of the site config without its `.json` extension (e.g. `dev` or `prod`).
+
+From `/rw/app`, copy [the secrets template](../site_configs/secrets/example.json.template) and fill in the credentials:
 
 ```bash
-#!/bin/bash
-# These two can be custom when creating a new database, but must
-# be set to the production values after a database restore.
-export WG_DB_PASSWORD=<The password for the `ropewiki` DB user>
-export RW_ROOT_DB_PASSWORD=<The password for the `root` DB user>
-
-# These two need to be defined, but in a developer deployment use
-# fake values to stop users receiving notifications.
-export RW_SMTP_USERNAME=<The username for logging into the smtp relay>
-export RW_SMTP_PASSWORD=<The password for logging into the smtp relay>
+# Set SITE_NAME to your site config name, e.g. SITE_NAME=dev.
+cp site_configs/secrets/example.json.template site_configs/secrets/$SITE_NAME.json
 ```
+
+- `WG_DB_PASSWORD`: password for the `ropewiki` database user.
+- `RW_ROOT_DB_PASSWORD`: password for the `root` database user.
+- `RW_SMTP_USERNAME`: username for logging into the SMTP relay.
+- `RW_SMTP_PASSWORD`: password for logging into the SMTP relay.
+- (Optional) `RW_SMTP_HOST` and `RW_SMTP_PORT`: SMTP relay settings, defaulting to `smtp.gmail.com` and `587`. Use strings for both values.
+
+The database passwords can be custom when creating a new database, but must match the production values after restoring a production database. For a developer deployment, use fake SMTP credentials to stop users receiving notifications.
+
+Secret files are excluded from git tracking and Docker build contexts. Do not commit deployment credentials.
 
 ---
 
 ### Starting the site
 
-The `deploy_tool.py` command is used for nearly all management of the RopeWiki containers. It provides environment variables management, ensuring secrets aren't stored persistently in our docker images.
+The `deploy_tool.py` command is used for nearly all management of the RopeWiki containers. It loads the site's JSON secrets file and passes its values to Docker Compose as environment variables, ensuring secrets aren't stored persistently in our docker images.
 
 ```bash
-# $SITE_NAME is the name of your `site_configs` file.
-
-# Ensure the required secret variables are defined:
-source ~/rw_passwords.sh
+# Run these commands from /rw/app.
+# $SITE_NAME is the name of your site config and matching secrets file.
+# For example: SITE_NAME=dev
 
 # Build the docker containers (fyi, `dc` refers to `docker compose`)
 # TODO: Talk about how ghcr.io images can now be used to avoid rebuilding locally
