@@ -51,6 +51,9 @@ class SiteConfig(object):
 
   secrets: Dict[str, str] = field(repr=False)
 
+  # Print PHP errors and exception details into pages; only for dev sites
+  show_errors: bool = False
+
   @property
   def db_container(self) -> str:
     return '{}-{}-1'.format(self.name, self.db_service)
@@ -237,6 +240,7 @@ def make_docker_compose_script(cmd: str, site_config: SiteConfig) -> Tuple[str, 
     'PROXY_CONFIG_FOLDER': site_config.proxy_config_folder,
     'CODEBASE_VERSION': get_codebase_version(),
     'RW_ROBOTS': site_config.robots,
+    'RW_SHOW_ERRORS': str(site_config.show_errors).lower(),
   }
   if platform.system() == 'Windows':
     # Disable delayed expansion and escape batch-file metacharacters in values.

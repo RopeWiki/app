@@ -12,6 +12,9 @@ sed -i "s/{{WG_HOSTNAME}}/$WG_HOSTNAME/g" SiteSpecificSettings.php
 sed -i "s/{{WG_PROTOCOL}}/$WG_PROTOCOL/g" SiteSpecificSettings.php
 sed -i "s/{{WG_SECRET_KEY}}/$WG_SECRET_KEY/g" SiteSpecificSettings.php
 sed -i "s/{{WG_UPGRADE_KEY}}/$WG_UPGRADE_KEY/g" SiteSpecificSettings.php
+# Only the literal "true" prints PHP errors into pages; anything else (including unset) does not
+if [ "$RW_SHOW_ERRORS" = "true" ]; then rw_show_errors=true; else rw_show_errors=false; fi
+sed -i "s/{{RW_SHOW_ERRORS}}/$rw_show_errors/g" SiteSpecificSettings.php
 
 # Configure robots.txt
 cp "robots/$RW_ROBOTS" robots.txt
