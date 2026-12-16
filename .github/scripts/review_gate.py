@@ -9,6 +9,8 @@ from urllib.error import HTTPError
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
+from review_gate_merges import SHA, is_master_sync
+
 
 CONTEXT = "review-gate"
 BASE = "master"
@@ -36,6 +38,22 @@ def content_activity(item):
     elif item.get("updated_at") and item.get("created_at") != item["updated_at"]:
         actor = ""  # Never attribute an unidentified edit to the original author.
     return content_time(item), actor
+
+
+def latest_observation(records):
+    """Collapse observations conservatively, including same-second event ties."""
+    if not records:
+        return None
+    for record in records:
+        if timestamp(record.get("activity_at", record["updated_at"])) > timestamp(record["updated_at"]):
+            raise ValueError("Activity observation is newer than its event")
+    latest = max(timestamp(record["updated_at"]) for record in records)
+    records = [record for record in records if timestamp(record["updated_at"]) == latest]
+    states = {(record.get("activity_at", record["updated_at"]), record["actor"],
+               record.get("synchronized_from")) for record in records}
+    if len(states) != 1:
+        return {"updated_at": records[0]["updated_at"], "actor": ""}
+    return dict(records[0])
 
 
 def evaluate(pr, reviews, comments, inline, timeline, observation, can_write,
@@ -88,12 +106,15 @@ def evaluate(pr, reviews, comments, inline, timeline, observation, can_write,
         # Reviews and comments are already included with their edit timestamps.
         if event.get("created_at") and event["event"] not in {"committed", "reviewed", "commented"}:
             activity.append((timestamp(event["created_at"]), login(event.get("actor"))))
+    required_time = timestamp(pr["updated_at"])
     if observation and observation.get("updated_at") == pr["updated_at"]:
-        activity.append((timestamp(observation["updated_at"]), observation["actor"]))
+        # A verified master update carries forward the prior meaningful activity.
+        required_time = timestamp(observation.get("activity_at", observation["updated_at"]))
+        activity.append((required_time, observation["actor"]))
     latest_time = max(time for time, _ in activity)
     # Metadata changes and pushes may not have historical actor information. An
     # observation from pull_request_target supplies it. Otherwise stay pending.
-    if timestamp(pr["updated_at"]) > latest_time:
+    if required_time > latest_time:
         return "pending", "Latest activity cannot be attributed; the author can leave a comment"
     if any(actor != author for time, actor in activity if time == latest_time):
         return "pending", "Waiting for the author to be the most recent participant"
@@ -167,43 +188,59 @@ class GitHub:
                 item = by_id[node.pop("id")]
                 item.update(node)
 
-    def observation(self, pr, event_name, event):
-        """Keep push/metadata actors in a neutral check, separate from the gate.
-
-        This also prevents backdated commits from bypassing the quiet period.
-        Stale queued events must never describe a newer revision or update.
-        """
+    def activity_observations(self, pr, sha):
         name = f"Review gate activity #{pr['number']}"
-        path = self.prefix + f"/commits/{pr['head']['sha']}/check-runs"
-        runs = self.pages(path, key="check_runs", check_name=name, filter="all")
-        observed = []
-        for run in runs:
-            if (run.get("app", {}).get("slug") == "github-actions" and
-                    run.get("external_id") == f"review-gate-activity:{pr['number']}"):
-                record = json.loads(run["output"]["text"])
-                if record.get("updated_at") == pr["updated_at"]:
-                    observed.append(record)
+        runs = self.pages(self.prefix + f"/commits/{sha}/check-runs",
+                          key="check_runs", check_name=name, filter="all")
+        return [json.loads(run["output"]["text"]) for run in runs
+                if (run.get("app", {}).get("slug") == "github-actions" and
+                    run.get("external_id") == f"review-gate-activity:{pr['number']}")]
+
+    def observation(self, pr, event_name, event):
+        """Persist authenticated activity, carrying history through proven syncs.
+
+        Commit dates are never used. Missing history means a synchronization is
+        an ordinary resetting push; historical unobserved activity stays pending.
+        """
+        observed = [record for record in self.activity_observations(pr, pr["head"]["sha"])
+                    if record.get("updated_at") == pr["updated_at"]]
         source = (event.get("pull_request") if event_name == "pull_request_target" else
                   event.get("issue") if event_name == "issue_comment" else None)
         if (source and source["number"] == pr["number"] and
                 source["updated_at"] == pr["updated_at"] and
                 (event_name != "pull_request_target" or source["head"]["sha"] == pr["head"]["sha"])):
             record = {"updated_at": source["updated_at"], "actor": login(event.get("sender"))}
+            before = event.get("before", "")
+            # A retry may arrive after the parent snapshot has expired. The
+            # already verified record for this exact event remains sufficient.
+            if (event_name == "pull_request_target" and event.get("action") == "synchronize" and
+                    any(item.get("synchronized_from") == before and
+                        item.get("event_actor") == record["actor"] for item in observed)):
+                return latest_observation(observed)
+            if (event_name == "pull_request_target" and event.get("action") == "synchronize" and
+                    isinstance(before, str) and SHA.fullmatch(before) and before != pr["head"]["sha"]):
+                previous = latest_observation(self.activity_observations(pr, before))
+                if (previous and previous["actor"] and
+                        timestamp(previous["updated_at"]) < timestamp(source["updated_at"]) and
+                        timestamp(previous.get("activity_at", previous["updated_at"])) >= timestamp(pr["created_at"]) and
+                        is_master_sync(pr, before)):
+                    record.update(
+                        actor=previous["actor"],
+                        activity_at=previous.get("activity_at", previous["updated_at"]),
+                        synchronized_from=before, event_actor=record["actor"])
+                    print(f"PR #{pr['number']}: verified master update; quiet period preserved")
             if record not in observed:
                 self.request("POST", self.prefix + "/check-runs", {
-                    "name": name, "head_sha": pr["head"]["sha"], "status": "completed",
+                    "name": f"Review gate activity #{pr['number']}",
+                    "head_sha": pr["head"]["sha"], "status": "completed",
                     "conclusion": "neutral", "external_id": f"review-gate-activity:{pr['number']}",
                     "output": {"title": "Last observed PR activity",
-                               "summary": f"{record['updated_at']} by {record['actor'] or 'unknown'}",
+                               "summary": (f"{record.get('activity_at', record['updated_at'])} "
+                                           f"by {record['actor'] or 'unknown'}"),
                                "text": json.dumps(record)},
                 })
                 observed.append(record)
-        if not observed:
-            return None
-        # GitHub timestamps have one-second precision. Conflicting observations
-        # at the same timestamp cannot establish that the author acted last.
-        actors = {record["actor"] for record in observed}
-        return {"updated_at": pr["updated_at"], "actor": actors.pop() if len(actors) == 1 else ""}
+        return latest_observation(observed)
 
     def status(self, sha, state, reason, url):
         self.request("POST", self.prefix + f"/statuses/{sha}", {
@@ -244,8 +281,16 @@ def run(api, event_name, event, now, run_url):
                 inline = api.pages(path + "/comments")
                 timeline = api.pages(api.prefix + f"/issues/{number}/timeline")
                 api.add_editors([pr, *comments, *inline, *[r for r in reviews if r.get("submitted_at")]])
+                candidate_allow_expiry = allow_expiry
+                if (not candidate_allow_expiry and observation and
+                        observation.get("synchronized_from")):
+                    # A non-resetting update can retain an already passing wait,
+                    # but cannot newly promote a pending gate before the daily run.
+                    old_statuses = api.pages(api.prefix + f"/commits/{observation['synchronized_from']}/statuses")
+                    old_status = next((s for s in old_statuses if s["context"] == CONTEXT), None)
+                    candidate_allow_expiry = bool(old_status and old_status["state"] == "success")
                 result = evaluate(pr, reviews, comments, inline, timeline, observation,
-                                  api.can_write, now, allow_expiry)
+                                  api.can_write, now, candidate_allow_expiry)
                 current = api.request("GET", path)
                 if any(current[key] != pr[key] for key in ("updated_at", "head", "base", "state")):
                     raise RuntimeError("PR changed while evaluating; rerun the gate")

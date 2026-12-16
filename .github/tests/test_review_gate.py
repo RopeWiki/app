@@ -2,6 +2,7 @@ import copy
 import importlib.util
 import io
 import json
+import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import timedelta
@@ -9,6 +10,8 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError
 
+
+sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
 
 SPEC = importlib.util.spec_from_file_location(
     "review_gate", Path(__file__).parents[1] / "scripts" / "review_gate.py")
@@ -224,9 +227,13 @@ class ApiTests(unittest.TestCase):
                 api.can_write("person")
                 self.assertEqual(request.call_count, 1)
         api = self.api()
-        with patch.object(api, "request", side_effect=HTTPError("", 404, "", {}, None)):
+        missing = HTTPError("", 404, "", {}, None)
+        forbidden = HTTPError("", 403, "", {}, None)
+        self.addCleanup(missing.close)
+        self.addCleanup(forbidden.close)
+        with patch.object(api, "request", side_effect=missing):
             self.assertFalse(api.can_write("missing"))
-        with patch.object(api, "request", side_effect=HTTPError("", 403, "", {}, None)):
+        with patch.object(api, "request", side_effect=forbidden):
             with self.assertRaises(HTTPError):
                 api.can_write("unknown")
 
@@ -339,6 +346,178 @@ class RunnerTests(unittest.TestCase):
         self.run_gate(api)
         self.assertEqual(api.statuses[-1][1], "pending")
         self.assertEqual(len(api.statuses), 2)
+
+
+class SynchronizationPolicyTests(unittest.TestCase):
+    def args(self):
+        updated = "2026-10-09T10:00:00Z"
+        current = pr()
+        current["updated_at"] = updated
+        return {"pr": current, "reviews": [], "comments": [], "inline": [], "timeline": [],
+                "observation": {"updated_at": updated, "activity_at": CREATED,
+                                "actor": "author", "synchronized_from": "b" * 40},
+                "can_write": lambda user: user in {"author", "writer"}, "now": NOW}
+
+    def test_sync_preserves_the_original_seven_day_boundary(self):
+        args = self.args()
+        args["now"] = gate.timestamp(CREATED) + gate.WAIT - timedelta(seconds=1)
+        self.assertIn("Seven quiet days", gate.evaluate(**args)[1])
+        args["now"] += timedelta(seconds=1)
+        self.assertEqual(gate.evaluate(**args)[0], "success")
+
+    def test_sync_does_not_make_the_author_the_last_meaningful_participant(self):
+        args = self.args()
+        args["observation"]["actor"] = "reader"
+        self.assertIn("most recent", gate.evaluate(**args)[1])
+
+    def test_sync_does_not_answer_comments_or_erase_later_activity(self):
+        args = self.args()
+        args["comments"] = [comment("writer", REVIEWED)]
+        self.assertIn("general comment", gate.evaluate(**args)[1])
+        args["comments"] = [comment("reader", REVIEWED)]
+        self.assertIn("most recent", gate.evaluate(**args)[1])
+
+    def test_later_metadata_and_author_comments_still_restart_the_wait(self):
+        args = self.args()
+        args["timeline"] = [{"event": "labeled", "created_at": args["pr"]["updated_at"],
+                             "actor": {"login": "author"}}]
+        self.assertIn("Seven quiet days", gate.evaluate(**args)[1])
+        args["timeline"] = []
+        args["comments"] = [comment("author", args["pr"]["updated_at"])]
+        self.assertIn("Seven quiet days", gate.evaluate(**args)[1])
+
+    def test_an_old_sync_snapshot_cannot_exempt_a_newer_update(self):
+        args = self.args()
+        args["pr"]["updated_at"] = "2026-10-10T09:00:00Z"
+        self.assertIn("cannot be attributed", gate.evaluate(**args)[1])
+
+
+class SynchronizationObservationTests(unittest.TestCase):
+    def setUp(self):
+        with patch.dict("os.environ", {"GITHUB_REPOSITORY": "RopeWiki/app"}):
+            self.api = gate.GitHub()
+        self.records = {}
+        self.pages = patch.object(self.api, "pages", side_effect=self.read_records).start()
+        self.post = patch.object(self.api, "request", side_effect=self.save_record).start()
+        self.verify = patch.object(gate, "is_master_sync", return_value=True).start()
+        self.addCleanup(patch.stopall)
+
+    def read_records(self, path, **kwargs):
+        sha = path.split("/commits/")[1].split("/")[0]
+        return [{"app": {"slug": "github-actions"}, "external_id": "review-gate-activity:1",
+                 "output": {"text": json.dumps(record)}} for record in self.records.get(sha, [])]
+
+    def save_record(self, method, path, body):
+        self.records.setdefault(body["head_sha"], []).append(json.loads(body["output"]["text"]))
+
+    def observe(self, sha, updated, before=None, actor="author", action="synchronize"):
+        current = pr()
+        current["head"]["sha"] = sha
+        current["base"]["sha"] = "f" * 40
+        current["updated_at"] = updated
+        event = {"pull_request": current, "sender": {"login": actor}, "action": action}
+        if before:
+            event["before"] = before
+        with redirect_stdout(io.StringIO()):
+            return self.api.observation(current, "pull_request_target", event)
+
+    def test_consecutive_syncs_carry_the_original_actor_and_time(self):
+        self.observe("a" * 40, CREATED, action="opened")
+        first = self.observe("b" * 40, REVIEWED, "a" * 40, actor="reader")
+        second = self.observe("c" * 40, REPLIED, "b" * 40)
+        self.assertEqual(first["activity_at"], CREATED)
+        self.assertEqual(second["activity_at"], CREATED)
+        self.assertEqual(second["actor"], "author")
+        self.assertEqual(second["synchronized_from"], "b" * 40)
+        current = pr()
+        current["head"]["sha"] = "c" * 40
+        current["updated_at"] = REPLIED
+        self.assertEqual(self.api.observation(current, "schedule", {}), second)
+
+    def test_missing_ambiguous_or_unverifiable_baselines_restart_the_wait(self):
+        result = self.observe("b" * 40, REVIEWED, "a" * 40)
+        self.assertNotIn("activity_at", result)
+        self.verify.assert_not_called()
+        self.records["a" * 40] = [{"updated_at": CREATED, "actor": "author"},
+                                   {"updated_at": CREATED, "actor": "reader"}]
+        result = self.observe("c" * 40, REPLIED, "a" * 40)
+        self.assertNotIn("activity_at", result)
+        self.verify.assert_not_called()
+        self.records["a" * 40] = [{"updated_at": CREATED, "actor": "author"}]
+        self.verify.return_value = False
+        result = self.observe("d" * 40, REPLIED, "a" * 40)
+        self.assertNotIn("activity_at", result)
+        self.verify.assert_called_once()
+
+    def test_most_recent_snapshot_wins_and_meaningful_edits_replace_exemptions(self):
+        self.observe("a" * 40, CREATED, action="opened")
+        self.observe("a" * 40, REVIEWED, action="edited", actor="reader")
+        result = self.observe("b" * 40, REPLIED, "a" * 40)
+        self.assertEqual((result["activity_at"], result["actor"]), (REVIEWED, "reader"))
+        updated = "2026-10-04T10:00:00Z"
+        result = self.observe("b" * 40, updated, action="edited")
+        self.assertNotIn("activity_at", result)
+        self.assertEqual(result["actor"], "author")
+
+    def test_same_second_meaningful_event_cannot_be_hidden_by_a_sync(self):
+        self.observe("a" * 40, CREATED, action="opened")
+        self.observe("b" * 40, REVIEWED, "a" * 40)
+        result = self.observe("b" * 40, REVIEWED, action="edited")
+        self.assertEqual(result["actor"], "")
+        self.assertNotIn("activity_at", result)
+
+    def test_duplicate_delivery_is_idempotent(self):
+        self.observe("a" * 40, CREATED, action="opened")
+        self.observe("b" * 40, REVIEWED, "a" * 40)
+        count = self.post.call_count
+        self.records.pop("a" * 40)
+        self.verify.reset_mock()
+        self.observe("b" * 40, REVIEWED, "a" * 40)
+        self.assertEqual(self.post.call_count, count)
+        self.verify.assert_not_called()
+
+    def test_same_second_parent_snapshot_cannot_fall_back_to_older_history(self):
+        self.records["a" * 40] = [{"updated_at": CREATED, "actor": "author"},
+                                   {"updated_at": REVIEWED, "actor": "author"}]
+        result = self.observe("b" * 40, REVIEWED, "a" * 40)
+        self.assertNotIn("activity_at", result)
+        self.verify.assert_not_called()
+
+    def test_invalid_and_out_of_order_history_cannot_supply_a_timer(self):
+        self.records["a" * 40] = [{"updated_at": CREATED, "actor": "author"},
+                                   {"updated_at": REPLIED, "actor": "author"}]
+        result = self.observe("b" * 40, REVIEWED, "a" * 40)
+        self.assertNotIn("activity_at", result)
+        self.verify.assert_not_called()
+        with self.assertRaises(ValueError):
+            gate.latest_observation([{"updated_at": CREATED, "activity_at": REPLIED, "actor": "author"}])
+
+
+class SynchronizationRunnerTests(unittest.TestCase):
+    def run_gate(self, previous_state):
+        api = FakeApi()
+        current = api.prs[0]
+        current["updated_at"] = "2026-10-09T10:00:00Z"
+        original_pages = api.pages
+
+        def pages(path, **kwargs):
+            if path.endswith("/" + "b" * 40 + "/statuses"):
+                return [{"context": gate.CONTEXT, "state": previous_state}]
+            return original_pages(path, **kwargs)
+
+        with patch.object(api, "pages", side_effect=pages), patch.object(
+                api, "observation", return_value={
+                    "updated_at": current["updated_at"], "activity_at": CREATED,
+                    "actor": "author", "synchronized_from": "b" * 40}):
+            with redirect_stdout(io.StringIO()):
+                failed = gate.run(api, "pull_request_target", {}, NOW, "https://example.com/run")
+        self.assertFalse(failed)
+        return api.statuses[-1][1]
+
+    def test_pass_survives_a_sync_but_pending_still_waits_for_the_daily_run(self):
+        self.assertEqual(self.run_gate("success"), "success")
+        self.assertEqual(self.run_gate("pending"), "pending")
+
 
 
 if __name__ == "__main__":
