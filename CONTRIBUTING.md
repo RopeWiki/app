@@ -16,6 +16,8 @@ Welcome to the RopeWiki app repository and thank you for your interest in contri
         1. Any and all comments from reviewers with write access to the repository have responses from the author of the PR.
         1. At least 7 days has elapsed since the most recent activity on the PR.
 
+    For the lack-of-engagement rules, a verified merge that only updates the PR branch with changes from master does not count as activity. The merge must match Git's automatic result, or differ only by retaining both sides of insertion-only conflicts in either order, with shared text preserved once. Other conflict resolutions, extra edits, and updates that cannot be verified count as activity. Such an update does not count as an author reply or change who last participated.
+
 1. Small PRs are strongly preferred and reviewers are likely to decline to review a PR that is too large.  See the following resources for small PRs:
     - [Google eng practices: small CLs](https://google.github.io/eng-practices/review/developer/small-cls.html)
     - [Strategies For Small, Focused Pull Requests, Steve Hicks](https://artsy.github.io/blog/2021/03/09/strategies-for-small-focused-pull-requests/)
