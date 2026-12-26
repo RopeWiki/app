@@ -15,6 +15,7 @@ _tl;dr - everything needed to make the site load lives here. What you actually s
 
 * [General documentation](./docs)
     * [Building images](./docs/building-images.md)
+    * [Image proxy mode](./docs/image-proxy-mode.md)
 
 Additional documentation may be found in the [GitHub wiki](https://github.com/RopeWiki/app/wiki/).
 
