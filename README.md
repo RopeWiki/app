@@ -14,6 +14,7 @@ _tl;dr - everything needed to make the site load lives here. What you actually s
     * [Troubleshooting](https://github.com/RopeWiki/app/wiki/Troubleshooting)
 
 * [General documentation](./docs)
+    * [Architecture](./docs/architecture.md)
     * [Building images](./docs/building-images.md)
 
 Additional documentation may be found in the [GitHub wiki](https://github.com/RopeWiki/app/wiki/).
