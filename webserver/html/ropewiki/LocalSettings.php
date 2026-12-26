@@ -15,11 +15,15 @@ if ( !defined( 'MEDIAWIKI' ) ) {
     exit;
 }
 
-// This should be the last entry
-error_reporting( -1 );
-ini_set( 'display_errors', 1 );
-
 require_once("$IP/SiteSpecificSettings.php");
+
+// Report every PHP error, notice and deprecation, but print them into pages
+// (and show exception details) only where the site config sets show_errors;
+// elsewhere they go to the php-fpm log.
+error_reporting( -1 );
+ini_set( 'log_errors', 1 );
+ini_set( 'display_errors', $rwShowErrors ? 1 : 0 );
+$wgShowExceptionDetails = $rwShowErrors;
 
 ## Uncomment this to disable output compression
 # $wgDisableOutputCompression = true;
@@ -59,9 +63,10 @@ $wgDBTableOptions   = "ENGINE=InnoDB, DEFAULT CHARSET=utf8";
 $wgDBmysql5 = false;
 
 ## Shared memory settings
-#$wgMainCacheType    = CACHE_NONE;
 $wgMainCacheType    = CACHE_ACCEL;
 $wgMemCachedServers = array();
+$wgSessionCacheType = CACHE_DB;
+# $wgDebugLogGroups['session'] = '/tmp/session.log';  # Use to investigate session problems
 
 ## To enable image uploads, make sure the 'images' directory
 ## is writable, then set this to true:
@@ -131,7 +136,6 @@ $wgCapitalLinks = true;
 $wgAllowDisplayTitle = true;
 $wgRestrictDisplayTitle = false;
 
-$wgShowExceptionDetails = true;
 $wgEmailConfirmToEdit = true;
 
 # Custom namespaces
@@ -252,14 +256,14 @@ $egMapsCoordinateNotation = 'Maps_COORDS_FLAT';
 $egMapsCoordinateDirectional = false;
 wfLoadExtension('Maps');
 
-require_once "$IP/extensions/SemanticDependency/SemanticDependency.php";
+wfLoadExtension('SemanticDependency');
 
 # Rename edit tabs to "edit" and "edit source"
 $wgPageFormsRenameEditTabs = true;
 
 # ===================================================
 
-# Upload limits are set in php.ini (upload_max_filesize)
+# See README.md to understand upload limits.
 #$wgUploadSizeWarning = 5242880;
 #$wgMaxUploadSize = 5242880;
 

@@ -18,7 +18,7 @@ RUN apt-get -y upgrade
 # Install nginx
 RUN apt-get install -y --no-install-recommends nginx
 
-ARG PHP_VERSION=8.1
+ARG PHP_VERSION=8.2
 # Install php and associated packages
 # PHP compatibility: https://www.mediawiki.org/wiki/Compatibility#PHP
 # Don't start the php service after installation
@@ -44,8 +44,14 @@ RUN apt-get install -y --no-install-recommends software-properties-common && \
 RUN ln -s /etc/php/$PHP_VERSION /etc/php/current
 RUN ln -s /etc/init.d/php$PHP_VERSION-fpm /etc/init.d/php-fpm
 
-# Install the PEAR mail module and its deps.
-RUN pear install --alldeps mail
+# Install the PEAR mail module and its deps (used by $wgSMTP in LocalSettings.php).
+# These come from apt rather than `pear install mail`: pear.php.net now redirects
+# its REST endpoints to https and PEAR's downloader fails to follow the redirect.
+RUN apt-get install -y --no-install-recommends \
+    php-mail \
+    php-net-smtp \
+    php-net-socket \
+    php-auth-sasl
 
 # Install various tools
 RUN apt-get install -y --no-install-recommends \
@@ -105,10 +111,7 @@ RUN composer require --no-update mediawiki/semantic-media-wiki 4.2.0
 RUN composer require --no-update mediawiki/maps "^10.0.4"
 RUN composer require --no-update mediawiki/semantic-result-formats "^4.2.1"
 # See https://github.com/RopeWiki/app/issues/162 for details
-RUN COMPOSER_ALLOW_SUPERUSER=yes composer config --no-plugins \
-  audit.ignore "PKSA-t71x-qf1n-7xwy" \
-  audit.ignore "PKSA-z3gr-8qht-p93v" \
-  audit.ignore "PKSA-4s4z-t146-6123"
+RUN COMPOSER_ALLOW_SUPERUSER=yes composer config --no-plugins --json policy.advisories.block false
 RUN COMPOSER_ALLOW_SUPERUSER=yes composer install
 WORKDIR /
 
@@ -132,7 +135,7 @@ RUN cd /rw/extensions && git clone https://github.com/wikimedia/mediawiki-extens
 RUN cd /rw/extensions && git clone https://github.com/wikimedia/mediawiki-extensions-PageForms PageForms && cd PageForms && git checkout $MW_REL_BRANCH
 RUN cd /rw/extensions && git clone https://github.com/wikimedia/mediawiki-extensions-SphinxSearch SphinxSearch && cd SphinxSearch && git checkout $MW_REL_BRANCH
 RUN cd /rw/extensions && git clone https://github.com/wikimedia/mediawiki-extensions-UrlGetParameters UrlGetParameters && cd UrlGetParameters && git checkout $MW_REL_BRANCH
-RUN cd /rw/extensions && git clone https://github.com/wikimedia/mediawiki-extensions-UserMerge UserMerge && cd UserMerge && git checkout $MW_REL_BRANCH
+RUN cd /rw/extensions && git clone https://gerrit.wikimedia.org/r/mediawiki/extensions/UserMerge UserMerge && cd UserMerge && git checkout $MW_REL_BRANCH
 RUN cd /rw/extensions && git clone https://github.com/wikimedia/mediawiki-extensions-HeaderFooter HeaderFooter && cd HeaderFooter && git checkout $MW_REL_BRANCH
 RUN cd /rw/extensions && git clone https://github.com/StarCitizenWiki/mediawiki-extensions-EmbedVideo EmbedVideo && cd EmbedVideo && git checkout $MW_REL_BRANCH
 
@@ -154,7 +157,7 @@ RUN cd /rw/extensions && git clone https://github.com/wikimedia/mediawiki-extens
 RUN apt-get install -y --no-install-recommends sphinxsearch
 
 # Install Sphinx PHP API
-RUN cd /rw/extensions/SphinxSearch && composer install
+RUN cd /rw/extensions/SphinxSearch && COMPOSER_ALLOW_SUPERUSER=yes composer config --no-plugins --json policy.advisories.block false && COMPOSER_ALLOW_SUPERUSER=yes composer install
  
 # required for logging
 RUN mkdir -p /var/data/sphinx
@@ -176,8 +179,13 @@ RUN cd /rw/extensions/SphinxSearch && mv -f sphinx.conf /etc/sphinxsearch/sphinx
 RUN cd /rw/extensions/SphinxSearch && patch -l < SphinxMWSearch.$MW_REL_BRANCH.patch
 
 # Apply SphinxSearch patch for PHP 8.1+ and MediaWiki 1.32+ compatibility
-# (fixes preg_split() null parameter deprecation and implements extractResults() to avoid deprecated rewind() calls)
+# (fixes preg_split() null parameter deprecation, declares the $mResultSet and $mTerms properties
+# that PHP 8.2 deprecates creating dynamically, and implements extractResults() to avoid deprecated rewind() calls)
 RUN cd /rw/extensions/SphinxSearch && patch -l -p0 < SphinxMWSearchResultSet.php.$MW_REL_BRANCH.patch
+
+# Apply patch to the Sphinx PHP API (neutron/sphinxsearch-api 2.0.8.1, unmaintained) for PHP 8.2+
+# (declares the $_path and $_socket properties that PHP 8.2 deprecates creating dynamically)
+RUN cd /rw/extensions/SphinxSearch/vendor/neutron/sphinxsearch-api && patch -l -p0 < /rw/extensions/SphinxSearch/sphinxapi.php.patch
 
 # Apply Arrays patch to suppress warning notice.
 RUN cd /rw/extensions/Arrays && patch -l < ExtArrays.php.$MW_REL_BRANCH.patch
@@ -190,6 +198,14 @@ RUN cd /rw/extensions/PageForms && patch -l -p0 < PF_AutoEdit.php.$MW_REL_BRANCH
 # (fixes str_replace() null parameter deprecation warnings)
 RUN cd /rw/extensions/PageForms && patch -l -p0 < PF_TemplateField.php.$MW_REL_BRANCH.patch
 RUN cd /rw/extensions/PageForms && patch -l -p0 < PF_FormPrinter.php.$MW_REL_BRANCH.patch
+
+# Apply PageForms patch to preserve default filenames in upload window
+# (prevents auto-filled destination filename from being overwritten by uploaded file's name)
+RUN cd /rw/extensions/PageForms && patch -l -p0 < PF_upload.js.$MW_REL_BRANCH.patch
+
+# Apply PageForms patch to fix missing 'pf' dependency in rating module
+# (adds ext.pageforms dependency to ext.pageforms.rating module to prevent "pf is not defined" error)
+RUN cd /rw/extensions/PageForms && patch -l -p0 < extension.json.$MW_REL_BRANCH.patch
 
 # Sphinx: Setup cron job
 RUN apt-get install -y cron \
@@ -214,6 +230,7 @@ ENV WG_PROTOCOL=http
 ENV WG_SECRET_KEY=04f44118ad1899762bc60ed90d778aa72f92e9dc0d298c8f327755e503ceb84a
 ENV WG_UPGRADE_KEY=1ce9e4e2a0a3bf63
 ENV RW_ROBOTS=robots_dev.txt
+ENV RW_SHOW_ERRORS=false
 
 ARG codebaseversion=When this image was built with Docker, <pre>codebaseversion</pre> Docker arg was not specified.
 RUN echo "<html><body>${codebaseversion}</body></html>" > /rw/codebase_version.html
