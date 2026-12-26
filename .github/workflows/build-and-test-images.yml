@@ -59,6 +59,20 @@ jobs:
       - name: Restore empty mediawiki schema
         run: echo y | ./deploy_tool.py empty_site restore_empty_db
 
+      - name: Check reverse proxy host ports
+        run: |
+          status=0
+          # The database setup already starts the backup manager on port 22001.
+          for port in 80 443; do
+            listeners=$(sudo ss -H -ltnp "sport = :$port")
+            if [[ -n "$listeners" ]]; then
+              echo "::error title=Reverse proxy host port unavailable::TCP port $port is already in use on the runner. See the listener details below."
+              printf '%s\n' "$listeners"
+              status=1
+            fi
+          done
+          exit "$status"
+
       - name: Start the containers
         run: ./deploy_tool.py empty_site start_site
 
